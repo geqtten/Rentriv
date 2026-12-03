@@ -1,0 +1,6 @@
+fastapi==0.115.14
+uvicorn==0.34.3
+psycopg[binary]==3.2.9
+Pillow==11.2.1
+reportlab==4.4.2
+boto3==1.38.46
