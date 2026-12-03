@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from time import monotonic, sleep
 
 from .core import storage
-from .core.database import connect, migrate, uid
+from .core.database import connect, initialize_database, uid
 from .feature.comparison import Finding, compare, image_url
 from .feature.documents import generate_pdf
 from .feature.inspections import RECORD
@@ -172,7 +172,7 @@ def comparison_loop():
 
 def main():
     logging.basicConfig(level=logging.INFO)
-    migrate()
+    initialize_database()
     with ThreadPoolExecutor(max_workers=2) as executor:
         executor.submit(loop, document_job)
         executor.submit(comparison_loop)

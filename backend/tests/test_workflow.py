@@ -14,7 +14,7 @@ from uuid import uuid4
 from PIL import Image, ImageDraw
 
 BASE = os.environ.get("TEST_API_URL")
-PASSWORD = "test-rental-2026"
+PASSWORD = "Rentriv1!"
 
 
 def request(path, method="GET", body=None, session=None, key=None):
@@ -161,8 +161,21 @@ class WorkflowTest(unittest.TestCase):
         events = self.call("/audit-events", session=owner)
         self.assertTrue(any(event["action"] == "inspection.corrected" for event in events))
         self.assertFalse(any(member["access"] in json.dumps(event) for event in events))
+        shared_again = self.call(pdf_path + "/links", "POST", {}, member)["path"].removeprefix("/api")
+        pending_invite = self.call("/invitations", "POST", {
+            "email": invited_email, "role": "operator", "location_ids": [first],
+        }, owner)
         self.call("/members/" + member["user_id"], "PATCH", {"active": False}, owner)
         self.call("/workspace", session=member, expected=401)
+        self.call("/auth/refresh", "POST", {"refresh": member["refresh"]}, expected=401)
+        self.call("/auth/accept-invitation", "POST", {
+            "token": pending_invite["token"], "password": PASSWORD,
+        }, expected=404)
+        self.call(shared_again, expected=404)
+        rotated = self.call("/auth/refresh", "POST", {"refresh": owner["refresh"]})
+        rotated["organization"] = owner["organization"]
+        self.call("/workspace", session=rotated)
+        self.call("/auth/refresh", "POST", {"refresh": owner["refresh"]}, expected=401)
 
     def test_demo_role_access(self):
         enabled = self.call("/demo")["enabled"]

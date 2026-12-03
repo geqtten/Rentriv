@@ -214,7 +214,10 @@ def public_link(value: str):
     with connect() as db:
         row = db.execute(
             """SELECT d.object_key FROM document_links l JOIN documents d ON d.inspection_id=l.inspection_id
-               WHERE l.token_hash=%s AND l.revoked_at IS NULL AND l.expires_at>now() AND d.state='ready'""",
+               JOIN inspections i ON i.id=d.inspection_id JOIN rental_items ri ON ri.id=i.item_id
+               JOIN rentals r ON r.id=ri.rental_id JOIN memberships m ON m.org_id=r.org_id AND m.user_id=l.creator_id
+               WHERE l.token_hash=%s AND l.revoked_at IS NULL AND l.expires_at>now() AND d.state='ready'
+                 AND m.active AND (m.role='owner' OR r.location_id=ANY(m.location_ids))""",
             (digest(value.encode()),),
         ).fetchone()
         if not row:

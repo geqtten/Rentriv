@@ -301,6 +301,10 @@ class _SignInState extends State<SignIn> {
                           ],
                           decoration: InputDecoration(
                             labelText: 'Пароль',
+                            helperText: mode == EntryMode.login
+                                ? null
+                                : 'Новый пароль от 8 символов, включая цифру и спецсимвол.',
+                            helperMaxLines: 3,
                             suffixIcon: IconButton(
                               tooltip: obscure ? 'Показать пароль' : 'Скрыть пароль',
                               onPressed: () => setState(() => obscure = !obscure),

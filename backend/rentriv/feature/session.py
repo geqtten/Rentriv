@@ -1,15 +1,15 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 from psycopg.errors import UniqueViolation
 
 from ..core.database import audit, connect, uid
 from ..core.http import digest, fail, text
 from ..core.security import (
-    actor, email_address, issue_session, new_password, password_hash,
-    password_matches, require_role, token, user,
+    PASSWORD_VERSION, actor, email_address, issue_session, new_password, password_hash,
+    password_matches, require_role, token, upgrade_password, user,
 )
 
 router = APIRouter()
-DUMMY = "e9c418f965de699508dbb067e96fc152$" + "0" * 64
+DUMMY = PASSWORD_VERSION + "$e9c418f965de699508dbb067e96fc152$" + "0" * 64
 
 
 def limit(request, scope, maximum=20):
@@ -57,7 +57,9 @@ def login(request: Request, body: dict):
     email = email_address(body.get("email"))
     password = text(body.get("password"), "Пароль", required=True)
     with connect() as db:
-        record = db.execute("SELECT id,password_hash FROM users WHERE email=%s", (email,)).fetchone()
+        record = db.execute(
+            "SELECT id,password_hash FROM users WHERE email=%s FOR NO KEY UPDATE", (email,),
+        ).fetchone()
         valid = password_matches(password, record["password_hash"] if record else DUMMY)
         if not valid or not record:
             fail(401, "invalid_credentials", "Неверная почта или пароль.")
@@ -71,6 +73,7 @@ def login(request: Request, body: dict):
         allowed = [m for m in memberships if entry_role is None or (m["role"] == "owner") == (entry_role == "owner")]
         if not allowed:
             fail(403, "role_access", "Для этого аккаунта нет доступа по выбранной роли.")
+        upgrade_password(db, record, password)
         for membership in allowed:
             audit(db, membership, "session.login", record["id"])
         return {**session_response(db, record["id"]), "organization": allowed[0]["org_id"]}
@@ -79,10 +82,19 @@ def login(request: Request, body: dict):
 @router.post("/auth/refresh")
 def refresh(body: dict):
     supplied = text(body.get("refresh"), "Сессия", required=True)
+    key = digest(supplied.encode())
     with connect() as db:
+        account = db.execute(
+            """SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id
+               WHERE s.refresh_hash=%s AND s.refresh_expires_at>now()
+               AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.active)
+               FOR NO KEY UPDATE OF u""", (key,),
+        ).fetchone()
+        if not account:
+            fail(401, "session_expired", "Сессия истекла. Войдите снова.")
         session = db.execute(
             "DELETE FROM sessions WHERE refresh_hash=%s AND refresh_expires_at>now() RETURNING user_id",
-            (digest(supplied.encode()),),
+            (key,),
         ).fetchone()
         if not session:
             fail(401, "session_expired", "Сессия истекла. Войдите снова.")
@@ -137,7 +149,7 @@ def invite(request: Request, body: dict):
 def accept(request: Request, body: dict):
     limit(request, "invitation")
     supplied = text(body.get("token"), "Приглашение", required=True)
-    password = new_password(body.get("password"))
+    password = text(body.get("password"), "Пароль", required=True)
     with connect() as db:
         record = db.execute(
             """SELECT * FROM invitations WHERE token_hash=%s AND consumed_at IS NULL
@@ -145,14 +157,20 @@ def accept(request: Request, body: dict):
         ).fetchone()
         if not record:
             fail(404, "invitation_expired", "Приглашение истекло или уже использовано.")
-        existing = db.execute("SELECT id,password_hash FROM users WHERE email=%s", (record["email"],)).fetchone()
+        existing = db.execute(
+            "SELECT id,password_hash FROM users WHERE email=%s FOR NO KEY UPDATE", (record["email"],),
+        ).fetchone()
         current_id = existing["id"] if existing else uid()
         if existing:
             if not password_matches(password, existing["password_hash"]):
                 fail(401, "invalid_credentials", "Укажите пароль существующего аккаунта.")
+            upgrade_password(db, existing, password)
         else:
             name = text(body.get("name"), "Имя", required=True)
-            db.execute("INSERT INTO users VALUES (%s,%s,%s,%s)", (current_id, record["email"], name, password_hash(password)))
+            db.execute(
+                "INSERT INTO users VALUES (%s,%s,%s,%s)",
+                (current_id, record["email"], name, password_hash(new_password(password))),
+            )
         db.execute(
             """INSERT INTO memberships VALUES (%s,%s,%s,%s,true)
                ON CONFLICT(org_id,user_id) DO UPDATE SET active=true,role=excluded.role,
@@ -172,6 +190,19 @@ def update_membership(request: Request, member_id: str, body: dict):
         active = body.get("active")
         if not isinstance(active, bool):
             fail(422, "validation", "Укажите состояние доступа.")
+        if not active:
+            db.execute(
+                """UPDATE invitations i SET consumed_at=now() FROM memberships m JOIN users u ON u.id=m.user_id
+                   WHERE m.org_id=%s AND m.user_id=%s AND m.role<>'owner'
+                   AND i.org_id=m.org_id AND i.email=u.email AND i.consumed_at IS NULL""",
+                (current["org_id"], member_id),
+            )
+            # Serialize revocation with password-based sign-in and token rotation.
+            db.execute(
+                """SELECT u.id FROM users u JOIN memberships m ON m.user_id=u.id
+                   WHERE m.org_id=%s AND m.user_id=%s AND m.role<>'owner' FOR NO KEY UPDATE OF u""",
+                (current["org_id"], member_id),
+            )
         row = db.execute(
             """UPDATE memberships SET active=%s WHERE org_id=%s AND user_id=%s AND role<>'owner'
                RETURNING user_id,active""", (active, current["org_id"], member_id),
@@ -195,35 +226,43 @@ def recovery_available():
 
 
 @router.post("/auth/recovery")
-def recover(request: Request, body: dict):
-    import os
-    import smtplib
-    from email.message import EmailMessage
-
+def recover(request: Request, body: dict, background_tasks: BackgroundTasks):
     if not recovery_available()["enabled"]:
         fail(503, "mail_unavailable", "Восстановление по почте ещё не настроено.")
     limit(request, "recovery", 6)
     email = email_address(body.get("email"))
     with connect() as db:
-        record = db.execute("SELECT id FROM users WHERE email=%s FOR UPDATE", (email,)).fetchone()
+        record = db.execute("SELECT id FROM users WHERE email=%s FOR NO KEY UPDATE", (email,)).fetchone()
         if not record:
             return {"ok": True}
         value = token()
         db.execute("UPDATE password_resets SET consumed_at=now() WHERE user_id=%s AND consumed_at IS NULL", (record["id"],))
         db.execute("INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES (%s,%s,now()+interval '20 minutes')",
                    (digest(value.encode()), record["id"]))
+    background_tasks.add_task(send_recovery_email, email, value)
+    return {"ok": True}
+
+
+def send_recovery_email(email, value):
+    import logging
+    import os
+    import smtplib
+    import ssl
+    from email.message import EmailMessage
+
     message = EmailMessage()
     message["Subject"], message["To"], message["From"] = "Восстановление пароля Rentriv", email, os.environ["SMTP_FROM"]
     message.set_content(f"Код восстановления Rentriv действует 20 минут.\n\n{value}")
     try:
-        with smtplib.SMTP_SSL(os.environ["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "465")), timeout=8) as smtp:
+        with smtplib.SMTP_SSL(
+            os.environ["SMTP_HOST"], int(os.environ.get("SMTP_PORT", "465")),
+            timeout=8, context=ssl.create_default_context(),
+        ) as smtp:
             if os.environ.get("SMTP_USER"):
                 smtp.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
             smtp.send_message(message)
-    except (OSError, smtplib.SMTPException):
-        # Keep the HTTP response independent of whether the address is registered.
-        pass
-    return {"ok": True}
+    except (OSError, smtplib.SMTPException) as error:
+        logging.getLogger("rentriv").warning("recovery_mail_failed failure=%s", type(error).__name__)
 
 
 @router.post("/auth/reset-password")
@@ -234,7 +273,7 @@ def reset_password(request: Request, body: dict):
     key = digest(supplied.encode())
     with connect() as db:
         user_row = db.execute(
-            "SELECT u.id FROM users u JOIN password_resets p ON p.user_id=u.id WHERE p.token_hash=%s FOR UPDATE OF u",
+            "SELECT u.id FROM users u JOIN password_resets p ON p.user_id=u.id WHERE p.token_hash=%s FOR NO KEY UPDATE OF u",
             (key,),
         ).fetchone()
         if not user_row:

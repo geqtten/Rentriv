@@ -11,6 +11,11 @@ def connect():
     return psycopg.connect(os.environ.get("DATABASE_URL", "postgresql:///rentriv"), row_factory=dict_row)
 
 
+def initialize_database():
+    if os.environ.get("DATABASE_AUTO_MIGRATE", "1") == "1":
+        migrate()
+
+
 def migrate():
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(748001)")

@@ -2,25 +2,43 @@ import hashlib
 import hmac
 import re
 import secrets
+from unicodedata import category
 
 from .http import digest, fail, text
+
+PASSWORD_ROUNDS = 600000
+LEGACY_PASSWORD_ROUNDS = 320000
+PASSWORD_VERSION = f"pbkdf2_sha256${PASSWORD_ROUNDS}"
 
 
 def password_hash(password):
     salt = secrets.token_hex(16)
-    return salt + "$" + hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 320000).hex()
+    hashed = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), PASSWORD_ROUNDS).hex()
+    return f"{PASSWORD_VERSION}${salt}${hashed}"
 
 
 def password_matches(password, stored):
-    salt, expected = stored.split("$", 1)
-    actual = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 320000).hex()
+    if stored.startswith(PASSWORD_VERSION + "$"):
+        salt, expected = stored[len(PASSWORD_VERSION) + 1:].split("$", 1)
+        rounds = PASSWORD_ROUNDS
+    else:
+        salt, expected = stored.split("$", 1)
+        rounds = LEGACY_PASSWORD_ROUNDS
+    actual = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), rounds).hex()
     return hmac.compare_digest(actual, expected)
+
+
+def upgrade_password(db, record, password):
+    if not record["password_hash"].startswith(PASSWORD_VERSION + "$"):
+        db.execute("UPDATE users SET password_hash=%s WHERE id=%s", (password_hash(password), record["id"]))
 
 
 def new_password(value):
     value = text(value, "Пароль", 200, True)
-    if len(value) < 10:
-        fail(422, "weak_password", "Пароль должен содержать не менее 10 символов.")
+    if len(value) < 8 or not any(char.isdecimal() for char in value) or not any(
+        category(char).startswith(("P", "S")) for char in value
+    ):
+        fail(422, "weak_password", "Пароль должен быть не короче 8 символов и содержать цифру и спецсимвол.")
     return value
 
 

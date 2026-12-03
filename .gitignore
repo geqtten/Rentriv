@@ -50,3 +50,9 @@ app.*.map.json
 .venv/
 __pycache__/
 .env
+.env.*
+!.env.example
+*.dump
+*.p12
+*.pfx
+*.key

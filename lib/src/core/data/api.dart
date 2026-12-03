@@ -20,7 +20,7 @@ String apiAddress() {
   const configured = String.fromEnvironment('API_URL');
   if (configured.isNotEmpty) return configured.replaceFirst(RegExp(r'/$'), '');
   final host = defaultTargetPlatform == TargetPlatform.android ? '10.0.2.2' : 'localhost';
-  return 'http://$host:8080';
+  return '${kDebugMode ? 'http' : 'https'}://$host:8080';
 }
 
 class Api {
@@ -49,7 +49,17 @@ class Api {
     final originalAccess = access;
     final originalOrganization = organization;
     try {
-      final request = http.Request(method, Uri.parse(url(path)));
+      final target = Uri.parse(url(path));
+      final localDebug =
+          kDebugMode &&
+          target.scheme == 'http' &&
+          const {'localhost', '127.0.0.1', '::1', '10.0.2.2'}.contains(target.host);
+      if ((!localDebug && target.scheme != 'https') ||
+          target.host.isEmpty ||
+          target.userInfo.isNotEmpty) {
+        throw const ApiFailure('Для сервера требуется HTTPS.', 0);
+      }
+      final request = http.Request(method, target)..followRedirects = false;
       request.headers.addAll({
         ...headers,
         if (body != null) 'Content-Type': 'application/json',
@@ -76,7 +86,7 @@ class Api {
           allowRefresh: false,
         );
       }
-      if (response.statusCode >= 400) {
+      if (response.statusCode >= 300) {
         Json error = {};
         try {
           error = object(jsonDecode(utf8.decode(response.bodyBytes)));

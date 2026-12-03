@@ -2,7 +2,7 @@ import base64
 import json
 import os
 from io import BytesIO
-from urllib.request import Request as ProviderRequest, urlopen
+from urllib.request import HTTPRedirectHandler, Request as ProviderRequest, build_opener
 
 from fastapi import APIRouter, Request
 from PIL import Image, ImageOps
@@ -18,6 +18,14 @@ from .inspections import MAX_NOTES, current_job, findings, notes_contain_entry, 
 
 router = APIRouter()
 DEFAULT_AI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
+
+
+class NoProviderRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+provider = build_opener(NoProviderRedirect())
 
 
 class Finding(BaseModel):
@@ -37,6 +45,9 @@ def start_job(request: Request, inspection_id: str):
         model = os.environ.get("AI_MODEL")
         if not model or not os.environ.get("AI_API_KEY"):
             fail(503, "ai_unavailable", "AI не настроен. Продолжите сравнение вручную.")
+        allowed = os.environ.get("AI_ALLOWED_ORGANIZATIONS")
+        if allowed is not None and current["org_id"] not in allowed.split(","):
+            fail(403, "ai_access", "Для вашей организации AI-сравнение не подключено.")
         pairs = pair_inputs(db, row)
         if not pairs:
             fail(422, "missing_pairs", "Добавьте хотя бы одну пару фото одного ракурса.")
@@ -151,6 +162,6 @@ def compare(before, after, model):
     }
     headers = {"Content-Type": "application/json", "Authorization": "Bearer " + os.environ["AI_API_KEY"]}
     request = ProviderRequest(url, method="POST", data=json.dumps(payload).encode(), headers=headers)
-    with urlopen(request, timeout=20) as response:
+    with provider.open(request, timeout=20) as response:
         envelope = json.loads(response.read(256 * 1024))
     return Finding.model_validate_json(envelope["choices"][0]["message"]["content"])

@@ -4,7 +4,7 @@ from datetime import datetime
 from io import BytesIO
 
 from fastapi import APIRouter, Request, Response
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from psycopg.types.json import Jsonb
 
 from ..core import storage
@@ -147,14 +147,22 @@ def validated_photo(value):
         data = base64.b64decode(value, validate=True)
         if len(data) > MAX_PHOTO:
             fail(422, "photo_size", "Максимальный размер фотографии — 8 МБ.")
-        with Image.open(BytesIO(data)) as img:
-            mime = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}.get(img.format)
-            if not mime or img.width * img.height > 32000000:
+        with Image.open(BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as img:
+            if img.width * img.height > 32000000 or getattr(img, "is_animated", False):
                 fail(422, "photo_format", "Загрузите JPEG, PNG или WebP до 32 мегапикселей.")
-            img.load()
+            normalized = ImageOps.exif_transpose(img).convert("RGB")
+            normalized.info.clear()
+            output = BytesIO()
+            normalized.save(output, format="JPEG", quality=94, subsampling=0)
+            if output.tell() > MAX_PHOTO:
+                # Large, high-entropy images may grow when re-encoded.
+                output = BytesIO()
+                normalized.save(output, format="JPEG", quality=88)
+            if output.tell() > MAX_PHOTO:
+                fail(422, "photo_size", "Максимальный размер фотографии — 8 МБ.")
     except (binascii.Error, UnidentifiedImageError, OSError, Image.DecompressionBombError, ValueError):
         fail(422, "photo_invalid", "Не удалось прочитать фотографию.")
-    return data, mime
+    return output.getvalue(), "image/jpeg"
 
 
 @router.post("/inspections/{inspection_id}/photos")

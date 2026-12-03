@@ -10,17 +10,42 @@ from fastapi.responses import JSONResponse
 from psycopg import OperationalError
 from starlette.exceptions import HTTPException
 
-from .core.database import migrate
+from .core.database import initialize_database
 from .feature import catalog, categories, comparison, demo, documents, inspections, rentals, session
+
+MAX_REQUEST = 12 * 1024 * 1024
+
+
+class RequestBodyLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > MAX_REQUEST:
+                raise HTTPException(413, {"code": "request_size", "message": "Файл слишком большой."})
+            return message
+
+        await self.app(scope, limited_receive, send)
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    migrate()
+    initialize_database()
     yield
 
 
 app = FastAPI(title="Rentriv API", lifespan=lifespan)
+app.add_middleware(RequestBodyLimit)
 origins = os.environ.get("CORS_ORIGINS", "").split(",")
 app.add_middleware(CORSMiddleware, allow_origins=[origin for origin in origins if origin],
                    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
@@ -32,8 +57,11 @@ async def correlation(request: Request, call_next):
     request.state.correlation = uuid4().hex
     try:
         length = int(request.headers.get("content-length", "0"))
-        if length > 12 * 1024 * 1024:
-            return problem(request, 413, "request_size", "Файл слишком большой.")
+    except ValueError:
+        return problem(request, 400, "invalid_request", "Некорректный запрос.")
+    if length > MAX_REQUEST:
+        return problem(request, 413, "request_size", "Файл слишком большой.")
+    try:
         response = await call_next(request)
     except OperationalError:
         return problem(request, 503, "database_unavailable", "Сервис временно недоступен. Повторите попытку.")
@@ -42,6 +70,8 @@ async def correlation(request: Request, call_next):
                                             request.state.correlation, type(error).__name__)
         return problem(request, 500, "server_error", "Не удалось выполнить операцию. Повторите попытку.")
     response.headers["X-Correlation-ID"] = request.state.correlation
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
     if request.url.path.startswith("/api"):
         response.headers.setdefault("Cache-Control", "no-store")
     return response
@@ -49,7 +79,8 @@ async def correlation(request: Request, call_next):
 
 def problem(request, status, code, message):
     return JSONResponse({"code": code, "message": message, "correlation_id": request.state.correlation},
-                        status_code=status, headers={"Cache-Control": "no-store"})
+                        status_code=status, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                                                    "Referrer-Policy": "no-referrer"})
 
 
 @app.exception_handler(HTTPException)
@@ -70,4 +101,3 @@ def health():
 
 for feature in (session, demo, catalog, categories, rentals, inspections, comparison, documents):
     app.include_router(feature.router, prefix="/api")
-
