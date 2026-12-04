@@ -87,7 +87,7 @@ abstract interface class InspectionRemoteDataSource {
   Future<String> createCorrection(String id, String reason, String key);
   Future<Uint8List> photo(String id);
   Future<Uint8List> document(String id);
-  Future<String> shareDocument(String id);
+  Future<String> shareDocument(String id, {bool forReview = false});
   Future<void> revokeDocumentLinks(String id);
 }
 
@@ -179,8 +179,9 @@ final class InspectionRemoteDataSourceImpl implements InspectionRemoteDataSource
   Future<Uint8List> document(String id) => _api.bytes('/inspections/$id/document');
 
   @override
-  Future<String> shareDocument(String id) async {
-    final reply = await _mutate('/inspections/$id/document/links', {});
+  Future<String> shareDocument(String id, {bool forReview = false}) async {
+    final link = forReview ? 'review-links' : 'links';
+    final reply = await _mutate('/inspections/$id/document/$link', {});
     return Uri.parse(_api.base).resolve(reply['path'] as String).toString();
   }
 

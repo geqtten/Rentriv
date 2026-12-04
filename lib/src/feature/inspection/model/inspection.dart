@@ -112,6 +112,10 @@ final class InspectionRecord {
   String? get reason => _json['reason'] as String?;
   int get version => _json['version'] as int? ?? 1;
   String? get documentStatus => _json['document_state'] as String?;
+  Json get customerReview => object(_json['customer_review']);
+  String? get customerReviewDecision => customerReview['decision'] as String?;
+  String? get customerReviewDate => customerReview['responded_at'] as String?;
+  String get customerReviewRemarks => customerReview['remarks'] as String? ?? '';
   List<String> get angles => strings(_json['angles']);
   List<String> get checklistLabels => strings(_json['checklist_schema']);
   Map<String, bool?> get issueKit => object(_json['before_kit']).cast<String, bool?>();

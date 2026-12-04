@@ -12,6 +12,7 @@ import '../data/catalog_repository.dart';
 import '../model/equipment.dart';
 import 'equipment_editor.dart';
 import 'equipment_photo.dart';
+import 'defect_history.dart';
 
 class EquipmentPage extends StatelessWidget {
   const EquipmentPage({super.key, required this.id});
@@ -152,6 +153,25 @@ class _EquipmentView extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: workspace.offline
+                          ? null
+                          : () {
+                              final repository = context.read<CatalogRepository>();
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => DefectHistory(
+                                    equipmentId: item.id,
+                                    repository: repository,
+                                    canManage: canEdit,
+                                  ),
+                                ),
+                              );
+                            },
+                      icon: const Icon(Icons.build_outlined),
+                      label: const Text('Журнал повреждений'),
+                    ),
+                    const SizedBox(height: 8),
                     OutlinedButton.icon(
                       onPressed: workspace.offline
                           ? null

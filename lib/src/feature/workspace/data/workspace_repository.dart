@@ -1,11 +1,13 @@
 import '../../../core/data/api.dart';
 import '../../session/data/session_repository.dart';
 import '../model/workspace.dart';
+import '../model/rental_analytics.dart';
 import 'workspace_data_source.dart';
 
 abstract interface class WorkspaceRepository {
   Future<WorkspaceSnapshot?> cached(String point);
   Future<WorkspaceSnapshot> load(String point, {String? organizationId});
+  Future<RentalAnalytics> analytics(String point, int days);
 }
 
 final class WorkspaceRepositoryImpl implements WorkspaceRepository {
@@ -51,4 +53,7 @@ final class WorkspaceRepositoryImpl implements WorkspaceRepository {
     }
     return result;
   }
+
+  @override
+  Future<RentalAnalytics> analytics(String point, int days) => _remote.analytics(point, days);
 }

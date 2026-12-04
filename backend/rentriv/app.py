@@ -11,7 +11,7 @@ from psycopg import OperationalError
 from starlette.exceptions import HTTPException
 
 from .core.database import initialize_database
-from .feature import catalog, categories, comparison, demo, documents, inspections, rentals, session
+from .feature import analytics, catalog, categories, comparison, customer_review, defects, demo, documents, inspections, rentals, session
 
 MAX_REQUEST = 12 * 1024 * 1024
 
@@ -99,5 +99,5 @@ def health():
     return {"status": "ok"}
 
 
-for feature in (session, demo, catalog, categories, rentals, inspections, comparison, documents):
+for feature in (session, demo, catalog, categories, rentals, inspections, comparison, documents, customer_review, defects, analytics):
     app.include_router(feature.router, prefix="/api")

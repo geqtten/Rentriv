@@ -71,7 +71,10 @@ class _AuditPageState extends State<AuditPage> {
     'comparison.requested' => 'Запуск AI-сравнения',
     'comparison.reviewed' => 'Проверка AI-подсказки',
     'document.shared' => 'Создание ссылки на акт',
+    'document.review_requested' => 'Запрос подтверждения акта у клиента',
     'document.links_revoked' => 'Отзыв ссылок на акт',
+    'defect.recorded' => 'Регистрация повреждения',
+    'defect.repair_changed' => 'Изменение статуса ремонта',
     _ => 'Изменение в организации',
   };
 

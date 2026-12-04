@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/data/export_file.dart';
@@ -15,7 +16,7 @@ import '../model/inspection.dart';
 import 'inspection_form.dart';
 import 'inspection_photos.dart';
 
-enum _DocumentAction { download, share, revoke }
+enum _DocumentAction { download, share, review, revoke }
 
 class InspectionResult extends StatefulWidget {
   const InspectionResult({
@@ -60,6 +61,19 @@ class _InspectionResultState extends State<InspectionResult> {
           if (mounted) {
             message(context, 'Ссылка скопирована. Она действует 24 часа.');
           }
+        case _DocumentAction.review:
+          final url = await repository.shareDocument(record.id, forReview: true);
+          if (!mounted) return;
+          context.read<InspectionBloc>().requestStatus();
+          final box = context.findRenderObject();
+          await SharePlus.instance.share(
+            ShareParams(
+              text: 'Акт $_actNumber\n$url',
+              sharePositionOrigin: box is RenderBox
+                  ? box.localToGlobal(Offset.zero) & box.size
+                  : null,
+            ),
+          );
         case _DocumentAction.revoke:
           if (!await confirmAction(
             context,
@@ -70,7 +84,10 @@ class _InspectionResultState extends State<InspectionResult> {
             return;
           }
           await repository.revokeDocumentLinks(record.id);
-          if (mounted) message(context, 'Ссылки на акт отозваны.');
+          if (mounted) {
+            context.read<InspectionBloc>().requestStatus();
+            message(context, 'Ссылки на акт отозваны.');
+          }
       }
     } on Object catch (error) {
       if (mounted) message(context, error);
@@ -103,6 +120,12 @@ class _InspectionResultState extends State<InspectionResult> {
   Widget build(BuildContext context) {
     final record = widget.record;
     final fields = record.fields;
+    final reviewStatus = switch (record.customerReviewDecision) {
+      'pending' => 'Ожидает подтверждения клиента',
+      'accepted' => 'Клиент подтвердил акт',
+      'remarks' => 'Клиент оставил замечания',
+      _ => null,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -144,7 +167,28 @@ class _InspectionResultState extends State<InspectionResult> {
         if (record.status == InspectionStatus.confirmed) ...[
           const SizedBox(height: 11),
           if (record.documentStatus == 'ready') ...[
-            FilledButton.icon(
+            if (reviewStatus != null) ...[
+              Notice(
+                reviewStatus,
+                icon: record.customerReviewDecision == 'accepted'
+                    ? Icons.check_circle_outline
+                    : Icons.chat_bubble_outline,
+              ),
+              if (record.customerReviewDate case final date?)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(dateLabel(date, withTime: true)),
+                ),
+              if (record.customerReviewRemarks.isNotEmpty)
+                Surface(child: Text(record.customerReviewRemarks)),
+            ],
+            if (record.customerReviewDate == null)
+              FilledButton.icon(
+                onPressed: _documentBusy ? null : () => _document(_DocumentAction.review),
+                icon: const Icon(Icons.send_outlined),
+                label: const Text('Отправить клиенту на подтверждение'),
+              ),
+            OutlinedButton.icon(
               onPressed: _documentBusy ? null : () => _document(_DocumentAction.download),
               icon: const Icon(Icons.picture_as_pdf_outlined),
               label: const Text('Скачать PDF'),
@@ -190,6 +234,12 @@ class ComparisonReview extends StatelessWidget {
   Widget build(BuildContext context) {
     final comparison = state.record?.comparison;
     final status = comparison?.status;
+    final record = state.record;
+    final angles = {
+      ...?record?.photos.map((photo) => photo.angle),
+      ...?state.draft?.photos.keys,
+    };
+    final hasPairs = record?.issuePhotos.any((photo) => angles.contains(photo.angle)) ?? false;
     final disabled = state.busy || state.conflict || state.offline;
     final bloc = context.read<InspectionBloc>();
     final findings = comparison?.findings ?? const <InspectionFinding>[];
@@ -201,12 +251,16 @@ class ComparisonReview extends StatelessWidget {
     final progress = pairCount != null && pairCount > 0
         ? (findings.length / pairCount).clamp(0.0, 1.0)
         : null;
+    final insufficient =
+        status == 'ready' && findings.every((finding) => finding.status == 'not_comparable');
     final theme = Theme.of(context).textTheme;
     final (label, foreground, background) = switch (status) {
       'queued' || 'running' => ('В работе', accent, accentTint),
       'ready' when pending.isNotEmpty => ('На проверку · ${pending.length}', warning, warningTint),
+      'ready' when insufficient => ('Недостаточно данных для сравнения', warning, warningTint),
       'ready' => ('Готово', success, successTint),
       'failed' => ('Ошибка', danger, dangerTint),
+      null when !hasPairs => ('Недостаточно данных для сравнения', warning, warningTint),
       _ => ('', accent, accentTint),
     };
 
@@ -271,7 +325,16 @@ class ComparisonReview extends StatelessWidget {
                   style: theme.bodySmall?.copyWith(color: muted),
                 ),
               ],
-              if (status == null || status == 'failed') ...[
+              if (status == null && !hasPairs) ...[
+                const SizedBox(height: 8),
+                Text(
+                  record?.issuePhotos.isEmpty ?? true
+                      ? 'В акте выдачи нет фотографий.'
+                      : 'Добавьте снимок с тем же ракурсом, что при выдаче.',
+                  style: theme.bodySmall?.copyWith(color: muted),
+                ),
+              ],
+              if (hasPairs && (status == null || status == 'failed')) ...[
                 const SizedBox(height: 10),
                 FilledButton.tonal(
                   onPressed: disabled

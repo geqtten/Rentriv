@@ -82,6 +82,11 @@ class Settings extends StatelessWidget {
           const SizedBox(height: 9),
           if (owner) ...[
             _Setting(
+              'Аналитика проката',
+              Icons.analytics_outlined,
+              () => context.push('/analytics'),
+            ),
+            _Setting(
               'Точки проката',
               Icons.location_on_outlined,
               () => context.push('/points'),

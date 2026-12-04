@@ -14,6 +14,7 @@ import '../../feature/workspace/widget/home.dart';
 import '../../feature/workspace/widget/workspace_shell.dart';
 import '../ui/fade_indexed_stack.dart';
 import '../../feature/workspace/widget/notifications.dart';
+import '../../feature/workspace/widget/rental_analytics_page.dart';
 import '../../feature/rental/widget/new_rental.dart';
 import '../../feature/rental/widget/order_return_page.dart';
 import '../../feature/rental/widget/rental_page.dart';
@@ -104,6 +105,7 @@ GoRouter createAppRouter({required SessionBloc session, required Listenable refr
       ),
       GoRoute(path: '/categories', builder: (context, state) => const CategoriesPage()),
       GoRoute(path: '/team', builder: (context, state) => const TeamPage()),
+      GoRoute(path: '/analytics', builder: (context, state) => const RentalAnalyticsPage()),
       GoRoute(
         path: '/templates',
         builder: (context, state) => const TemplatesPage(),

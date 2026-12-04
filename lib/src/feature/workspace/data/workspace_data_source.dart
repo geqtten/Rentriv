@@ -4,6 +4,7 @@ import '../../../core/data/api.dart';
 import '../../../core/data/json.dart';
 import '../../../core/data/local_store.dart';
 import '../model/workspace.dart';
+import '../model/rental_analytics.dart';
 
 abstract interface class WorkspaceLocalDataSource {
   Future<WorkspaceSnapshot?> read({
@@ -44,6 +45,7 @@ final class WorkspaceLocalDataSourceImpl implements WorkspaceLocalDataSource {
 abstract interface class WorkspaceRemoteDataSource {
   Future<List<Json>> organizations();
   Future<WorkspaceSnapshot> load(String point, List<Json> organizations);
+  Future<RentalAnalytics> analytics(String point, int days);
 }
 
 final class WorkspaceRemoteDataSourceImpl implements WorkspaceRemoteDataSource {
@@ -64,5 +66,11 @@ final class WorkspaceRemoteDataSourceImpl implements WorkspaceRemoteDataSource {
       ...object(await _api.json(path)),
       'organizations': organizations,
     });
+  }
+
+  @override
+  Future<RentalAnalytics> analytics(String point, int days) async {
+    final path = Uri(path: '/analytics', queryParameters: {'location': point, 'days': '$days'});
+    return RentalAnalytics.fromJson(object(await _api.json(path.toString())));
   }
 }

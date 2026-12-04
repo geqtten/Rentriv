@@ -15,6 +15,7 @@ from ..core.security import actor, require_location, require_role
 router = APIRouter()
 MAX_PHOTO = 8 * 1024 * 1024
 MAX_NOTES = 65536
+DEFECT_ANGLES = {f"Дефект {n}" for n in range(1, 7)}
 
 RECORD = """SELECT i.*,ri.status AS item_status,ri.quantity,ri.equipment_id,r.id AS rental_id,r.org_id,
     r.location_id,r.external_ref,r.customer_ref,l.name AS location_name,l.timezone,o.name AS organization,
@@ -83,6 +84,21 @@ def detail(db, row):
 
     result = {key: value for key, value in row.items() if key != "report"}
     result["photos"] = public_photos(row["id"])
+    if row["document_state"] == "ready":
+        review = db.execute(
+            "SELECT decision,remarks,responded_at FROM customer_document_reviews WHERE inspection_id=%s",
+            (row["id"],),
+        ).fetchone()
+        if review is None:
+            review = db.execute(
+                """SELECT 'pending' AS decision FROM document_links dl
+                   JOIN memberships m ON m.org_id=%s AND m.user_id=dl.creator_id
+                   WHERE dl.inspection_id=%s AND dl.allows_review AND dl.revoked_at IS NULL
+                   AND dl.expires_at>now() AND m.active AND (m.role='owner' OR %s=ANY(m.location_ids))
+                   LIMIT 1""",
+                (row["org_id"], row["id"], row["location_id"]),
+            ).fetchone()
+        result["customer_review"] = review
     if row["kind"] == "return":
         result["before_photos"] = public_photos(row["before_id"])
         result["before_kit"] = db.execute("SELECT kit FROM inspections WHERE id=%s", (row["before_id"],)).fetchone()["kit"]
@@ -171,7 +187,7 @@ def upload_photo(request: Request, inspection_id: str, body: dict):
         current = actor(db, request)
         row = record(db, current, inspection_id, lock=True)
         angle = text(body.get("angle"), "Ракурс", 100, True)
-        if angle not in row["angles"] and angle not in {f"Дефект {n}" for n in range(1, 7)}:
+        if angle not in row["angles"] and angle not in DEFECT_ANGLES:
             fail(422, "photo_angle", "Ракурс не входит в шаблон осмотра.")
         data, mime = validated_photo(body.get("data"))
         sha = digest(data)
@@ -257,6 +273,30 @@ def validation(row, shots):
         fail(422, "required_kit", "Укажите наличие всех комплектующих.")
 
 
+def register_report_defects(db, row, photos, findings):
+    shots = {photo["angle"]: photo for photo in photos}
+    for finding in findings:
+        shot = shots.get(finding["angle"])
+        db.execute(
+            """INSERT INTO equipment_defects(
+                   id,equipment_id,inspection_id,finding_id,description,angle,photo_keys)
+               VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (finding_id) DO NOTHING""",
+            (finding["id"], row["equipment_id"], row["id"], finding["id"],
+             " — ".join(filter(None, (finding["description"], finding["comment"]))),
+             finding["angle"], [shot["object_key"]] if shot else []),
+        )
+    ai_angles = {finding["angle"] for finding in findings}
+    for angle in (shots.keys() & DEFECT_ANGLES) - ai_angles:
+        shot = shots[angle]
+        defect_id = f"photo-{row['item_id']}-{row['kind']}-{angle[-1]}-{shot['sha256']}"
+        db.execute(
+            """INSERT INTO equipment_defects(id,equipment_id,inspection_id,description,angle,photo_keys)
+               VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING""",
+            (defect_id, row["equipment_id"], row["id"],
+             row["notes"][:2000] or "Повреждение отмечено в осмотре.", angle, [shot["object_key"]]),
+        )
+
+
 @router.post("/inspections/{inspection_id}/confirm")
 def confirm(request: Request, inspection_id: str, body: dict):
     with connect() as db:
@@ -295,6 +335,7 @@ def confirm(request: Request, inspection_id: str, body: dict):
                    revision=revision+1,report=%s WHERE id=%s""",
                 (current["user_id"], Jsonb(report), inspection_id),
             )
+            register_report_defects(db, row, photos, accepted)
             if not correction:
                 if row["kind"] == "issue":
                     db.execute("UPDATE rental_items SET status='issued',issued_at=now() WHERE id=%s", (row["item_id"],))

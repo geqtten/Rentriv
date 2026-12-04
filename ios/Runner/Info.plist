@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Камера нужна для QR-меток и фотографий оборудования при осмотре.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Микрофон нужен, чтобы диктовать замечания при осмотре.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Распознавание речи преобразует продиктованные замечания в текст.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Выберите фотографии оборудования для карточки или осмотра.</string>
 	<key>NSLocalNetworkUsageDescription</key>

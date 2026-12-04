@@ -184,18 +184,29 @@ def retry(request: Request, inspection_id: str):
 
 @router.post("/inspections/{inspection_id}/document/links")
 def share(request: Request, inspection_id: str):
+    return create_link(request, inspection_id, allows_review=False)
+
+
+@router.post("/inspections/{inspection_id}/document/review-links")
+def share_for_review(request: Request, inspection_id: str):
+    return create_link(request, inspection_id, allows_review=True)
+
+
+def create_link(request, inspection_id, *, allows_review):
     with connect() as db:
         current = actor(db, request)
         row = record(db, current, inspection_id)
         ready_document(db, row)
         value = token()
         db.execute(
-            """INSERT INTO document_links(token_hash,inspection_id,creator_id,expires_at)
-               VALUES (%s,%s,%s,now()+interval '24 hours')""",
-            (digest(value.encode()), row["id"], current["user_id"]),
+            """INSERT INTO document_links(token_hash,inspection_id,creator_id,expires_at,allows_review)
+               VALUES (%s,%s,%s,now()+interval '24 hours',%s)""",
+            (digest(value.encode()), row["id"], current["user_id"], allows_review),
         )
-        audit(db, current, "document.shared", row["id"], row["location_id"])
-        return {"path": "/api/document-links/" + value}
+        action = "document.review_requested" if allows_review else "document.shared"
+        audit(db, current, action, row["id"], row["location_id"])
+        suffix = "/review" if allows_review else ""
+        return {"path": "/api/document-links/" + value + suffix}
 
 
 @router.delete("/inspections/{inspection_id}/document/links")
@@ -209,17 +220,24 @@ def revoke(request: Request, inspection_id: str):
         return {"ok": True}
 
 
-@router.get("/document-links/{value}")
-def public_link(value: str):
-    with connect() as db:
-        row = db.execute(
-            """SELECT d.object_key FROM document_links l JOIN documents d ON d.inspection_id=l.inspection_id
+def shared_document(db, value, *, for_review=False, lock=False):
+    return db.execute(
+        """SELECT d.object_key,l.inspection_id,i.item_id,i.kind,i.version,i.report
+               FROM document_links l JOIN documents d ON d.inspection_id=l.inspection_id
                JOIN inspections i ON i.id=d.inspection_id JOIN rental_items ri ON ri.id=i.item_id
                JOIN rentals r ON r.id=ri.rental_id JOIN memberships m ON m.org_id=r.org_id AND m.user_id=l.creator_id
                WHERE l.token_hash=%s AND l.revoked_at IS NULL AND l.expires_at>now() AND d.state='ready'
-                 AND m.active AND (m.role='owner' OR r.location_id=ANY(m.location_ids))""",
-            (digest(value.encode()),),
-        ).fetchone()
+                 AND (NOT %s OR l.allows_review)
+                 AND m.active AND (m.role='owner' OR r.location_id=ANY(m.location_ids))"""
+        + (" FOR UPDATE OF l" if lock else ""),
+        (digest(value.encode()), for_review),
+    ).fetchone()
+
+
+@router.get("/document-links/{value}")
+def public_link(value: str):
+    with connect() as db:
+        row = shared_document(db, value)
         if not row:
             fail(404, "link_expired", "Ссылка истекла или была отозвана.")
         return download(storage.get(db, row["object_key"]))

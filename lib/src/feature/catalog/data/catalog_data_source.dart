@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import '../../../core/data/api.dart';
 import '../../../core/data/json.dart';
 import '../model/equipment.dart';
+import '../model/equipment_defect.dart';
 import '../model/product_category.dart';
 
 const catalogPageSize = 50;
@@ -24,6 +25,18 @@ abstract interface class CatalogDataSource {
   Future<Equipment> update(String id, EquipmentInput input);
   Future<void> putCover(String id, Uint8List photo);
   Future<void> changeCondition(String id, EquipmentStatus condition);
+  Future<List<EquipmentDefect>> defects(String id, int offset);
+  Future<void> addDefect(
+    String id,
+    String description,
+    String angle,
+    List<Uint8List> photos,
+    String key,
+  );
+  Future<void> updateRepair(String id, String defectId, RepairStatus status);
+  Future<Uint8List> defectPhoto(String id, String defectId, int index);
+  Future<EquipmentPhotoSuggestion> suggestEquipment(Uint8List photo);
+  Future<String> suggestDefect(Uint8List photo);
 }
 
 final class CatalogDataSourceImpl implements CatalogDataSource {
@@ -115,4 +128,66 @@ final class CatalogDataSourceImpl implements CatalogDataSource {
   }
 
   Future<Equipment> _get(String path) async => Equipment.fromJson(object(await _api.json(path)));
+
+  @override
+  Future<List<EquipmentDefect>> defects(String id, int offset) async =>
+      rows(await _api.json('/equipment/$id/defects?offset=$offset'))
+          .map(EquipmentDefect.fromJson)
+          .toList(growable: false);
+
+  @override
+  Future<void> addDefect(
+    String id,
+    String description,
+    String angle,
+    List<Uint8List> photos,
+    String key,
+  ) async {
+    await _api.json(
+      '/equipment/$id/defects',
+      method: 'POST',
+      key: key,
+      body: {
+        'description': description,
+        'angle': angle,
+        'photos': photos.map(base64Encode).toList(),
+      },
+    );
+  }
+
+  @override
+  Future<void> updateRepair(String id, String defectId, RepairStatus status) async {
+    await _api.json(
+      '/equipment/$id/defects/$defectId',
+      method: 'PATCH',
+      body: {'status': status.value},
+    );
+  }
+
+  @override
+  Future<Uint8List> defectPhoto(String id, String defectId, int index) =>
+      _api.bytes('/equipment/$id/defects/$defectId/photos/$index');
+
+  @override
+  Future<EquipmentPhotoSuggestion> suggestEquipment(Uint8List photo) async =>
+      EquipmentPhotoSuggestion.fromJson(
+        object(
+          await _api.json(
+            '/equipment-photo-suggestion',
+            method: 'POST',
+            body: {'data': base64Encode(photo)},
+          ),
+        ),
+      );
+
+  @override
+  Future<String> suggestDefect(Uint8List photo) async =>
+      object(
+            await _api.json(
+              '/defect-photo-suggestion',
+              method: 'POST',
+              body: {'data': base64Encode(photo)},
+            ),
+          )['description']
+          as String;
 }

@@ -68,6 +68,15 @@ def compare_pair(job, pair):
         identical = before_photo and after_photo and before_photo["sha256"] == after_photo["sha256"]
         before = image_url(db, before_photo)
         after = before if identical else image_url(db, after_photo)
+        known_defects = db.execute(
+            """SELECT d.angle,left(d.description, 800) AS description,d.status
+               FROM equipment_defects d
+               JOIN rental_items ri ON ri.equipment_id=d.equipment_id
+               JOIN inspections i ON i.item_id=ri.id
+               WHERE i.id=%s AND d.detected_at<i.created_at
+               ORDER BY (d.angle=%s) DESC,(d.status<>'repaired') DESC,d.detected_at DESC LIMIT 20""",
+            (job["inspection_id"], pair["angle"]),
+        ).fetchall() if before and after and not identical else []
     provider_started = monotonic()
     use_provider = bool(before and after and not identical)
     try:
@@ -75,7 +84,7 @@ def compare_pair(job, pair):
             return Finding(
                 status="no_obvious_change", description="Снимки совпадают.", location="",
             )
-        return compare(before, after, job["model"])
+        return compare(before, after, job["model"], known_defects)
     finally:
         log.info(
             "comparison_pair_timing id=%s preparation_ms=%d provider_ms=%d used_provider=%s",

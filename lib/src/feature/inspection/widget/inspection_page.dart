@@ -69,7 +69,8 @@ class _InspectionViewState extends State<_InspectionView> with WidgetsBindingObs
 
     final record = state.record;
     if (record?.comparison?.isInProgress == true ||
-        ['queued', 'running'].contains(record?.documentStatus)) {
+        ['queued', 'running'].contains(record?.documentStatus) ||
+        record?.customerReviewDecision == 'pending') {
       _bloc.requestStatus();
     }
   }

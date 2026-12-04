@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../../../core/data/api.dart';
 import '../model/equipment.dart';
+import '../model/equipment_defect.dart';
 import '../model/product_category.dart';
 import 'catalog_data_source.dart';
 
@@ -25,6 +26,18 @@ abstract interface class CatalogRepository {
   });
   Future<void> putCover(String id, Uint8List photo);
   Future<void> changeCondition(String id, EquipmentStatus condition);
+  Future<List<EquipmentDefect>> defects(String id, int offset);
+  Future<void> addDefect(
+    String id,
+    String description,
+    String angle,
+    List<Uint8List> photos,
+    String key,
+  );
+  Future<void> updateRepair(String id, String defectId, RepairStatus status);
+  Future<Uint8List> defectPhoto(String id, String defectId, int index);
+  Future<EquipmentPhotoSuggestion> suggestEquipment(Uint8List photo);
+  Future<String> suggestDefect(Uint8List photo);
 }
 
 final class CatalogRepositoryImpl implements CatalogRepository {
@@ -97,4 +110,31 @@ final class CatalogRepositoryImpl implements CatalogRepository {
   @override
   Future<void> changeCondition(String id, EquipmentStatus condition) =>
       _source.changeCondition(id, condition);
+
+  @override
+  Future<List<EquipmentDefect>> defects(String id, int offset) => _source.defects(id, offset);
+
+  @override
+  Future<void> addDefect(
+    String id,
+    String description,
+    String angle,
+    List<Uint8List> photos,
+    String key,
+  ) => _source.addDefect(id, description, angle, photos, key);
+
+  @override
+  Future<void> updateRepair(String id, String defectId, RepairStatus status) =>
+      _source.updateRepair(id, defectId, status);
+
+  @override
+  Future<Uint8List> defectPhoto(String id, String defectId, int index) =>
+      _source.defectPhoto(id, defectId, index);
+
+  @override
+  Future<EquipmentPhotoSuggestion> suggestEquipment(Uint8List photo) =>
+      _source.suggestEquipment(photo);
+
+  @override
+  Future<String> suggestDefect(Uint8List photo) => _source.suggestDefect(photo);
 }

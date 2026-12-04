@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from time import monotonic, sleep
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -100,7 +101,7 @@ class WorkflowTest(unittest.TestCase):
         img.save(stream, "PNG")
         encoded = base64.b64encode(stream.getvalue()).decode()
 
-        def complete(inspection, expect_conflict=False):
+        def complete(inspection, expect_conflict=False, defect_photo=False):
             path = "/inspections/" + inspection
             snapshot = self.call(path, session=member)
             self.call(path + "/confirm", "POST", {"revision": snapshot["revision"]}, member, expected=422)
@@ -115,8 +116,13 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(one, self.call(path + "/photos", "POST", shot, member, key="photo"))
             self.call("/photos/" + one["id"], session=outsider, expected=404)
             self.call("/photos/" + one["id"], expected=401)
-            confirmed = self.call(path + "/confirm", "POST", {"revision": one["revision"]}, member, key="confirm")
-            self.assertEqual(confirmed["id"], self.call(path + "/confirm", "POST", {"revision": one["revision"]},
+            revision = one["revision"]
+            if defect_photo:
+                extra = self.call(path + "/photos", "POST", {**shot, "revision": revision, "angle": "Дефект 1"},
+                                  member, key="defect-photo")
+                revision = extra["revision"]
+            confirmed = self.call(path + "/confirm", "POST", {"revision": revision}, member, key="confirm")
+            self.assertEqual(confirmed["id"], self.call(path + "/confirm", "POST", {"revision": revision},
                                                         member, key="confirm")["id"])
             self.assertEqual(confirmed["status"], "confirmed")
             return confirmed
@@ -128,7 +134,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(self.call(path, session=member)["before_id"], issued[index]["id"])
             if not os.environ.get("AI_API_KEY"):
                 self.call(path + "/ai-jobs", "POST", {}, member, expected=503)
-            done = complete(stub["id"])
+            done = complete(stub["id"], defect_photo=index == 0)
             self.assertEqual(len(done["before_photos"]), 1)
             current = self.call("/rentals/" + rental["id"], session=member)
             self.assertEqual(current["status"], "closed" if index == 1 else "partial")
@@ -150,17 +156,77 @@ class WorkflowTest(unittest.TestCase):
         share = self.call(pdf_path + "/links", "POST", {}, member)
         public = share["path"].removeprefix("/api")
         self.assertEqual(content, self.call(public))
+        self.call(public + "/review", expected=404)
+        review_link = self.call(pdf_path + "/review-links", "POST", {}, member)["path"]
+        second_link = self.call(pdf_path + "/review-links", "POST", {}, member)["path"]
+        self.assertEqual(self.call(path, session=member)["customer_review"]["decision"], "pending")
+        page = self.call(review_link.removeprefix("/api"))
+        self.assertIn("Согласен с актом".encode(), page)
+        image_id = done["photos"][0]["id"]
+        self.call(review_link.removeprefix("/api") + "/photos/" + image_id)
+        other_photo = issued[0]["photos"][0]["id"]
+        self.call(review_link.removeprefix("/api") + "/photos/" + other_photo, expected=404)
+
+        def customer_response(link, decision, remarks=""):
+            form = urlencode({"decision": decision, "remarks": remarks}).encode()
+            return urlopen(Request(BASE + link, data=form, method="POST"), timeout=12)
+
+        with customer_response(review_link, "remarks", "Скол <у ручки>") as customer_page:
+            self.assertIn("Скол &lt;у ручки&gt;".encode(), customer_page.read())
+        with customer_response(second_link, "accepted"):
+            pass
+        review = self.call(path, session=member)["customer_review"]
+        self.assertEqual((review["decision"], review["remarks"]), ("remarks", "Скол <у ручки>"))
+        self.assertIsNotNone(review["responded_at"])
         self.call(pdf_path + "/links", "DELETE", session=owner)
         self.call(public, expected=404)
+        self.call(review_link.removeprefix("/api"), expected=404)
+        with self.assertRaises(HTTPError) as revoked:
+            customer_response(review_link, "accepted")
+        self.assertEqual(revoked.exception.code, 404)
+        self.assertEqual(self.call(path, session=member)["customer_review"], review)
+        issued_path = "/inspections/" + issued[0]["id"]
+        approval = self.call(issued_path + "/document/review-links", "POST", {}, member)["path"]
+        with customer_response(approval, "accepted") as approved_page:
+            self.assertIn("Акт подтверждён".encode(), approved_page.read())
+        self.assertEqual(self.call(issued_path, session=member)["customer_review"]["decision"], "accepted")
         revision = self.call(path + "/corrections", "POST", {"reason": "Уточнить примечание"}, owner)
         new_path = "/inspections/" + revision["id"]
         corrected = self.call(new_path, session=owner)
         fixed = self.call(new_path + "/confirm", "POST", {"revision": corrected["revision"]}, owner)
         self.assertEqual(fixed["version"], 2)
+        self.assertIsNone(self.call(new_path, session=owner).get("customer_review"))
         self.assertEqual(self.call(pdf_path, session=owner), content)
         events = self.call("/audit-events", session=owner)
         self.assertTrue(any(event["action"] == "inspection.corrected" for event in events))
         self.assertFalse(any(member["access"] in json.dumps(event) for event in events))
+
+        defects = "/equipment/" + unit1["id"] + "/defects"
+        defect_data = {"description": "Скол на корпусе", "angle": "Общий вид", "photos": [encoded]}
+        defect = self.call(defects, "POST", defect_data, member, "new-defect")
+        self.assertEqual(defect, self.call(defects, "POST", defect_data, member, "new-defect"))
+        self.assertEqual(defect["photo_count"], 1)
+        journal = self.call(defects, session=member)
+        self.assertEqual(journal[0], defect)
+        self.assertEqual(journal[1]["angle"], "Дефект 1")
+        self.assertEqual(journal[1]["photo_count"], 1)
+        self.call(defects, session=outsider, expected=404)
+        defect_path = defects + "/" + defect["id"]
+        self.assertTrue(self.call(defect_path + "/photos/0", session=member).startswith(b"\xff\xd8"))
+        self.call(defect_path + "/photos/1", session=member, expected=404)
+        self.call(defect_path, "PATCH", {"status": "in_repair"}, member, expected=403)
+        repair = self.call(defect_path, "PATCH", {"status": "in_repair"}, owner)
+        self.assertIsNotNone(repair["repair_started_at"])
+        repaired = self.call(defect_path, "PATCH", {"status": "repaired"}, owner)
+        self.assertIsNotNone(repaired["repaired_at"])
+        self.call(defect_path, "PATCH", {"status": "open"}, owner, expected=409)
+        self.call("/analytics", session=member, expected=403)
+        metrics = self.call(f"/analytics?location={first}&days=7", session=owner)
+        self.assertEqual(metrics["equipment_count"], 2)
+        self.assertEqual(metrics["completed_returns"], 2)
+        self.assertEqual(metrics["confirmed_defects"], 2)
+        self.assertEqual(metrics["damaged_returns"], 1)
+        self.assertEqual(self.call(f"/analytics?location={remote}", session=owner)["confirmed_defects"], 0)
         shared_again = self.call(pdf_path + "/links", "POST", {}, member)["path"].removeprefix("/api")
         pending_invite = self.call("/invitations", "POST", {
             "email": invited_email, "role": "operator", "location_ids": [first],

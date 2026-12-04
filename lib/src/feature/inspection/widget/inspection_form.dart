@@ -7,6 +7,7 @@ import '../bloc/inspection_bloc.dart';
 import '../model/inspection.dart';
 import '../model/inspection_draft.dart';
 import 'inspection_result.dart';
+import 'inspection_remarks.dart';
 
 enum InspectionStep {
   checks('Проверка'),
@@ -395,18 +396,11 @@ class InspectionSummaryForm extends StatelessWidget {
             children: [
               Text('Замечания', style: theme.titleMedium),
               const SizedBox(height: 8),
-              TextFormField(
-                key: ValueKey(record.revision),
-                initialValue: draft.fields.notes,
+              InspectionRemarks(
+                notes: draft.fields.notes,
+                revision: record.revision,
                 enabled: !disabled,
-                minLines: 1,
-                maxLines: 5,
                 onChanged: (value) => bloc.add(InspectionNotesChanged(value)),
-                decoration: const InputDecoration(
-                  labelText: 'Комментарий сотрудника',
-                  alignLabelWithHint: true,
-                  contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                ),
               ),
             ],
           ),

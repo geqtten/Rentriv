@@ -41,7 +41,7 @@ abstract interface class InspectionRepository {
   Future<String> createCorrection(String id, String reason, String key);
   Future<Uint8List> photo(String id);
   Future<Uint8List> document(String id);
-  Future<String> shareDocument(String id);
+  Future<String> shareDocument(String id, {bool forReview = false});
   Future<void> revokeDocumentLinks(String id);
 }
 
@@ -191,7 +191,8 @@ final class InspectionRepositoryImpl implements InspectionRepository {
   Future<Uint8List> document(String id) => _remote.document(id);
 
   @override
-  Future<String> shareDocument(String id) => _remote.shareDocument(id);
+  Future<String> shareDocument(String id, {bool forReview = false}) =>
+      _remote.shareDocument(id, forReview: forReview);
 
   @override
   Future<void> revokeDocumentLinks(String id) => _remote.revokeDocumentLinks(id);

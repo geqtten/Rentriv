@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/ui/adaptive_dialog.dart';
 import '../../../core/ui/theme.dart';
 import '../../../core/ui/widgets.dart';
 import '../bloc/inspection_bloc.dart';
 import '../data/inspection_repository.dart';
 import '../model/inspection.dart';
 import '../model/inspection_draft.dart';
+import 'inspection_camera.dart';
 import 'inspection_form.dart';
 
 class InspectionPhotos extends StatelessWidget {
@@ -26,7 +28,7 @@ class InspectionPhotos extends StatelessWidget {
   final bool editable, lockedPhotos;
   final ValueChanged<bool> onPickerStateChanged;
 
-  Future<void> _pick(BuildContext context, String angle) async {
+  Future<void> _pick(BuildContext context, String angle, {String? referenceId}) async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
@@ -51,19 +53,54 @@ class InspectionPhotos extends StatelessWidget {
     if (source == null || !context.mounted) return;
     onPickerStateChanged(true);
     try {
-      final image = await ImagePicker().pickImage(
-        source: source,
-        maxWidth: 1800,
-        maxHeight: 1800,
-        imageQuality: 86,
-        requestFullMetadata: false,
-      );
-      if (image == null || !context.mounted) return;
-      final data = await image.readAsBytes();
+      Uint8List? data;
+      if (source == ImageSource.camera) {
+        Uint8List? reference;
+        if (referenceId != null) {
+          try {
+            reference = await context
+                .read<InspectionRepository>()
+                .photo(referenceId)
+                .timeout(const Duration(seconds: 3));
+          } on Exception {
+            // Capture is still available if the previous photo could not be loaded.
+          }
+        }
+        if (!context.mounted) return;
+        data = await Navigator.of(context).push<Uint8List>(
+          MaterialPageRoute(
+            builder: (_) => InspectionCamera(angle: angle, reference: reference),
+          ),
+        );
+      } else {
+        final image = await ImagePicker().pickImage(
+          source: source,
+          maxWidth: 1800,
+          maxHeight: 1800,
+          imageQuality: 86,
+          requestFullMetadata: false,
+        );
+        data = await image?.readAsBytes();
+      }
+      if (data == null || !context.mounted) return;
       if (!context.mounted) return;
       if (data.length > 8 * 1024 * 1024) {
         message(context, 'Фото должно занимать меньше 8 МБ.');
         return;
+      }
+      if (source == ImageSource.gallery) {
+        final warning = await photoQualityWarning(data);
+        if (!context.mounted) return;
+        if (warning != null &&
+            !await confirmAction(
+              context,
+              'Проверьте качество фото',
+              warning,
+              confirmLabel: 'Использовать снимок',
+            )) {
+          return;
+        }
+        if (!context.mounted) return;
       }
       final selection = InspectionPhotoSelection(
         angle: angle,
@@ -140,7 +177,7 @@ class InspectionPhotos extends StatelessWidget {
                   TextButton.icon(
                     onPressed: lockedPhotos && draft.photos[angle]?.revision != null
                         ? null
-                        : () => _pick(context, angle),
+                        : () => _pick(context, angle, referenceId: previous[angle]),
                     icon: const Icon(Icons.add_a_photo_outlined, size: 18),
                     label: Text(
                       current.containsKey(angle) || draft.photos.containsKey(angle)

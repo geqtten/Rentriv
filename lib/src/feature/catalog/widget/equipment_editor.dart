@@ -160,6 +160,44 @@ class _EquipmentEditorState extends State<_EquipmentEditor> {
     }
   }
 
+  Future<void> _suggest() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final photo = _cover ?? await widget.repository.cover(_item!.id);
+      if (!mounted) return;
+      final suggestion = await widget.repository.suggestEquipment(photo);
+      if (!mounted) return;
+      var applied = false;
+      for (final (controller, value) in [
+        (_name, suggestion.name),
+        (_model, suggestion.model),
+        (_serial, suggestion.serial),
+      ]) {
+        if (controller.text.trim().isEmpty && value.trim().isNotEmpty) {
+          controller.text = value.trim();
+          applied = true;
+        }
+      }
+      if (_category == null) {
+        _category = _categories.where((item) => item.name == suggestion.category).firstOrNull;
+        applied = applied || _category != null;
+      }
+      message(
+        context,
+        applied
+            ? 'Проверьте предложенные данные перед сохранением.'
+            : 'По этому фото нет подсказок для пустых полей.',
+      );
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Map<String, Object?> _productAttributes(ProductCategory category) {
     final values = <String, Object?>{};
     for (final field in category.fields) {
@@ -256,6 +294,12 @@ class _EquipmentEditorState extends State<_EquipmentEditor> {
                       _cover == null && _item?.coverKey == null ? 'Добавить фото' : 'Заменить фото',
                     ),
                   ),
+                  if (_cover != null || _item?.coverKey != null)
+                    TextButton.icon(
+                      onPressed: _busy ? null : _suggest,
+                      icon: const Icon(Icons.auto_awesome_outlined),
+                      label: const Text('Заполнить пустые поля по фото'),
+                    ),
                 ],
               ),
             ),
