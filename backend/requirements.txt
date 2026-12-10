@@ -1,7 +1,7 @@
 fastapi==0.165.1
 starlette==1.10.0
 anyio==4.16.0
-uvicorn==0.55.0
+uvicorn==0.56.0
 psycopg[binary]==3.3.9
 Pillow==13.0.0
 reportlab==5.1.3
